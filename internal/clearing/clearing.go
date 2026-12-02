@@ -24,6 +24,9 @@ type Posting struct {
 	PreviouslyPaid Allocation `json:"previously_posted"`
 	Target         Allocation `json:"target"`
 	Delta          Allocation `json:"delta"`
+	// Suspended marks a posting withheld pending reconciliation. A journey
+	// holding contested evidence keeps the target it already had.
+	Suspended bool `json:"suspended,omitempty"`
 }
 
 type Report struct {
@@ -32,6 +35,7 @@ type Report struct {
 	Postings       []Posting       `json:"postings"`
 	Totals         Allocation      `json:"totals"`
 	Issues         []journey.Issue `json:"issues"`
+	Suspended      []string        `json:"suspended"`
 }
 
 type Snapshot struct {
@@ -149,8 +153,8 @@ func Preview(first, cycle string, revision uint64, rows []events.Assignment, his
 	}
 	built := journey.Build(eligible)
 	report := Report{
-		Cycle: cycle, SourceRevision: revision,
-		Postings: []Posting{}, Totals: make(Allocation), Issues: built.Issues,
+		Cycle: cycle, SourceRevision: revision, Postings: []Posting{},
+		Totals: make(Allocation), Issues: built.Issues, Suspended: built.Suspended,
 	}
 	previous := cumulative(history)
 	for _, j := range built.Journeys {
@@ -161,10 +165,16 @@ func Preview(first, cycle string, revision uint64, rows []events.Assignment, his
 		if !found {
 			old = entry{origin: j.ServiceDay[:7], paid: make(Allocation)}
 		}
-		report.compare(j.ID, old, Divide(j))
+		if j.Suspended {
+			// Contested evidence is held for reconciliation: the fare keeps
+			// the target already posted, or nothing when never posted.
+			report.compare(j.ID, old, old.paid, true)
+			continue
+		}
+		report.compare(j.ID, old, Divide(j), false)
 	}
 	for id, old := range previous {
-		report.compare(id, old, make(Allocation))
+		report.compare(id, old, make(Allocation), false)
 	}
 	slices.SortFunc(report.Postings, func(a, b Posting) int {
 		return strings.Compare(a.JourneyID, b.JourneyID)
@@ -172,7 +182,7 @@ func Preview(first, cycle string, revision uint64, rows []events.Assignment, his
 	return report, nil
 }
 
-func (r *Report) compare(id string, old entry, target Allocation) {
+func (r *Report) compare(id string, old entry, target Allocation, suspended bool) {
 	delta := maps.Clone(target)
 	for carrier, amount := range old.paid {
 		delta[carrier] -= amount
@@ -180,12 +190,12 @@ func (r *Report) compare(id string, old entry, target Allocation) {
 			delete(delta, carrier)
 		}
 	}
-	if len(delta) == 0 {
+	if len(delta) == 0 && !suspended {
 		return
 	}
 	r.Postings = append(r.Postings, Posting{
 		JourneyID: id, OriginCycle: old.origin, PreviouslyPaid: old.paid,
-		Target: target, Delta: delta,
+		Target: target, Delta: delta, Suspended: suspended,
 	})
 	add(r.Totals, delta)
 }

@@ -39,6 +39,14 @@ The replay modifies and closes cycles in that ledger. Use a new path for each re
 
 Requests use JSON. `samples/month-end.json` contains the exact method, path and payload for each step. Timestamps use RFC 3339. Money uses integer cents. Resolution follows the reader alias effective at the tap instant. Run start determines the operating date, using UTC+08:00 and a 04:00 cutoff. Unknown runs and bad assignments remain visible for future correction. Run corrections replace the current published version and replay raw taps while closed receipts stay fixed.
 
+## Mirror reports
+
+One presentation of a credential is sometimes reported by both the front and rear readers of the same vehicle. Reports merge only when they share the same card, vehicle, run, reader code and kind, come from different readers, and are at most one minute apart. The merged presentation is ordered by canonical tap identity, not by arrival time, so a reversed replay or a restart reproduces the same journeys and postings. Raw reports are never deleted: `GET /taps/{id}` still returns each one.
+
+A later presentation outside that one-minute window is a genuine second payment on the same vehicle and opens its own journey; it is never absorbed into the earlier one. A different card is a different credential and never merges.
+
+If the two reports disagree on time or amount, the pair is withheld rather than guessed: both tap IDs are listed in `journeys` and clearing `suspended`, both carry a `mirror_time_conflict` or `mirror_amount_conflict` issue, and the journey or leg the pair could explain is flagged `suspended`. A withheld journey posts no new fare; if it was already posted, the closed target stands until fresh evidence reconciles it. Suspension never blocks later real travel on the card.
+
 A positive boarding opens a new journey. A zero-paid boarding joins the current journey within 90 minutes of its first boarding when the previous leg has ended at the same station. Alights must be later than the corresponding boarding and farther along its run. For simultaneous records, alights sort before boards, then IDs sort lexically within each kind. A missing alight gives the leg one provisional station interval of weight. Aggregated carrier weights divide the first payment, with remaining cents going to the largest fractional remainders and carrier ID breaking ties.
 
 During a month preview, eligible events come from that or an earlier operating month. The service subtracts cumulative frozen postings from the current target for each journey and carrier. A later month can carry positive and negative changes for an old journey, including a reversal when corrected evidence invalidates the original posting. The sample initially posts January's 500 cents entirely to Alder. The late alight lets Birch's February leg join that journey. February posts Alder −167 and Birch +167, producing cumulative balances of Alder 333 and Birch 167. March has no repeated adjustment.
